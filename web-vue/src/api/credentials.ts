@@ -269,3 +269,129 @@ export const credentialsApi = {
     }
   },
 }
+
+export type CredentialRefreshMode = 'session' | 'all'
+
+export interface CredentialRefreshItemResult {
+  id: string
+  email: string
+  status: 'success' | 'failed' | 'skipped'
+  message: string
+  account_action: string
+  account_id: string
+  mode: string
+  at_expires_at: number | null
+  at_expires_at_iso: string | null
+  at_expires_in_seconds: number | null
+  duration_ms?: number
+}
+
+export interface CredentialRefreshSummary {
+  ok: boolean
+  trigger: string
+  mode: string
+  auto_create: boolean
+  concurrency: number
+  requested: number
+  success: number
+  failed: number
+  skipped: number
+  started_at: string
+  finished_at: string
+  duration_ms: number
+  status?: string
+  message?: string
+  skipped_cooldown?: number
+  threshold_minutes?: number
+}
+
+export interface CredentialRefreshBatchResponse extends CredentialRefreshSummary {
+  results: CredentialRefreshItemResult[]
+  results_truncated?: number
+}
+
+export interface CredentialRefreshOneResponse {
+  item: CredentialRefreshItemResult
+  summary: CredentialRefreshSummary
+}
+
+export interface CredentialRefreshSettings {
+  enabled: boolean
+  interval_minutes: number
+  threshold_minutes: number
+  concurrency: number
+  auto_create: boolean
+  mode: CredentialRefreshMode
+}
+
+export interface CredentialRefreshSettingsPatch {
+  enabled?: boolean
+  interval_minutes?: number
+  threshold_minutes?: number
+  concurrency?: number
+  auto_create?: boolean
+  mode?: CredentialRefreshMode
+}
+
+export interface CredentialRefreshRuntimeStatus {
+  settings: CredentialRefreshSettings
+  bridge: {
+    reachable: boolean
+    ready: boolean
+    url: string
+    service?: string
+    error?: string
+  }
+  scheduler: {
+    running: boolean
+    next_run_at: string | null
+    last_run: (CredentialRefreshSummary & { recorded_at?: string; results?: CredentialRefreshItemResult[] }) | null
+  }
+}
+
+export interface CredentialRefreshPayload {
+  scope?: CredentialExportScope
+  ids?: string[]
+  mode?: CredentialRefreshMode
+  auto_create?: boolean
+  concurrency?: number
+  keyword?: string
+  pool_status?: CredentialPoolStatusFilter
+  status?: CredentialAccountStatusFilter
+  at_expiry?: CredentialExpiryFilter
+  at_expiry_minutes?: number
+}
+
+const LONG_REFRESH_TIMEOUT_MS = 60 * 60 * 1000
+
+export const credentialRefreshApi = {
+  refreshOne: (credentialId: string, payload: { mode?: CredentialRefreshMode; auto_create?: boolean } = {}) =>
+    apiClient.post<typeof payload, CredentialRefreshOneResponse>(
+      `/api/credentials/${encodeURIComponent(credentialId)}/refresh-at`,
+      payload,
+      { timeout: LONG_REFRESH_TIMEOUT_MS },
+    ),
+
+  refreshMany: (payload: CredentialRefreshPayload) =>
+    apiClient.post<CredentialRefreshPayload, CredentialRefreshBatchResponse>(
+      '/api/credentials/refresh-at',
+      payload,
+      { timeout: LONG_REFRESH_TIMEOUT_MS },
+    ),
+
+  getRefreshSettings: () =>
+    apiClient.get<never, CredentialRefreshRuntimeStatus>('/api/credentials/refresh-settings'),
+
+  updateRefreshSettings: (patch: CredentialRefreshSettingsPatch) =>
+    apiClient.post<CredentialRefreshSettingsPatch, CredentialRefreshRuntimeStatus>(
+      '/api/credentials/refresh-settings',
+      patch,
+    ),
+
+  runRefreshScheduler: (force = true) =>
+    apiClient.post<never, CredentialRefreshBatchResponse>(
+      '/api/credentials/refresh-scheduler/run',
+      undefined,
+      { params: { force }, timeout: LONG_REFRESH_TIMEOUT_MS },
+    ),
+}

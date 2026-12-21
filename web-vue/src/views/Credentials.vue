@@ -59,6 +59,16 @@
               导入
             </Button>
             <FloatingActionMenu
+              label="刷新AT"
+              :items="refreshMenuItems"
+              :disabled="refreshBusy || loading"
+              align="left"
+              @select="handleRefreshAction"
+            />
+            <Button size="sm" variant="outline" :disabled="refreshBusy" @click="openRefreshSettingsModal">
+              自动刷新设置
+            </Button>
+            <FloatingActionMenu
               label="导出"
               :items="exportMenuItems"
               :disabled="exportBusy || loading"
@@ -263,6 +273,14 @@
           </td>
           <td class="py-3 pr-3">
             <div class="flex justify-end gap-2 whitespace-nowrap">
+              <Button
+                size="xs"
+                variant="outline"
+                :disabled="refreshBusy || refreshingIds.has(item.id)"
+                @click="refreshOne(item)"
+              >
+                {{ refreshingIds.has(item.id) ? '刷新中...' : '刷新AT' }}
+              </Button>
               <Button size="xs" variant="outline" :disabled="saving" @click="openEditModal(item)">
                 编辑
               </Button>
@@ -525,6 +543,133 @@
       </ModalFooter>
     </ModalShell>
 
+    <ModalShell
+      :open="showRefreshSettingsModal"
+      aria-label="自动刷新设置"
+      :z-index="125"
+      max-width="clamp(34rem, 42vw, 46rem)"
+    >
+      <ModalHeader
+        title="自动刷新设置（gpt-auth-bridge）"
+        subtitle="通过桥的 session 协议登录刷新原账号 AT；凭据管理中的邮箱、密码、2FA 不会被修改。"
+        :close-disabled="refreshSettingsSaving || refreshSchedulerRunning"
+        compact
+        @close="closeRefreshSettingsModal"
+      />
+      <ModalBody>
+        <div class="grid grid-cols-1 gap-3">
+          <SurfaceBox tone="muted" density="compact" wrap>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-foreground">桥状态：</span>
+              <StateBadge v-if="refreshRuntime" :tone="refreshBridgeReady ? 'success' : 'danger'" size="xs">
+                {{ refreshBridgeReady ? '已就绪' : '未连接/未就绪' }}
+              </StateBadge>
+              <span v-else class="text-xs text-muted-foreground">加载中...</span>
+              <span v-if="refreshRuntime?.bridge?.url" class="text-xs text-muted-foreground">{{ refreshRuntime.bridge.url }}</span>
+              <span v-if="refreshRuntime?.bridge?.error" class="w-full text-xs text-rose-600">{{ refreshRuntime.bridge.error }}</span>
+            </div>
+            <div v-if="refreshRuntime?.scheduler" class="mt-1 text-xs text-muted-foreground">
+              调度器：{{ refreshRuntime.scheduler.running ? '运行中' : '未运行' }}
+              <span v-if="refreshRuntime.scheduler.next_run_at"> · 下次检查 {{ formatIso(refreshRuntime.scheduler.next_run_at) }}</span>
+              <span v-if="refreshRuntime.scheduler.last_run"> · 最近结果：{{ refreshLastRunText }}</span>
+            </div>
+          </SurfaceBox>
+
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <SurfaceBox tag="label" density="compact" class="flex items-center gap-2">
+              <Checkbox
+                :model-value="refreshForm.enabled"
+                :disabled="refreshSettingsSaving || refreshSchedulerRunning"
+                @update:model-value="refreshForm.enabled = Boolean($event)"
+              />
+              启用自动刷新
+            </SurfaceBox>
+            <SurfaceBox tag="label" density="compact" class="flex items-center gap-2">
+              <Checkbox
+                :model-value="refreshForm.auto_create"
+                :disabled="refreshSettingsSaving || refreshSchedulerRunning"
+                @update:model-value="refreshForm.auto_create = Boolean($event)"
+              />
+              未入池凭据自动创建原账号
+            </SurfaceBox>
+            <label class="block text-xs">
+              <span class="ui-field-label">检查间隔（分钟）</span>
+              <Input
+                :model-value="String(refreshForm.interval_minutes)"
+                type="number"
+                block
+                :disabled="refreshSettingsSaving || refreshSchedulerRunning"
+                @update:model-value="refreshForm.interval_minutes = Number($event) || 0"
+              />
+            </label>
+            <label class="block text-xs">
+              <span class="ui-field-label">AT 提前量（分钟）</span>
+              <Input
+                :model-value="String(refreshForm.threshold_minutes)"
+                type="number"
+                block
+                :disabled="refreshSettingsSaving || refreshSchedulerRunning"
+                @update:model-value="refreshForm.threshold_minutes = Number($event) || 0"
+              />
+            </label>
+            <label class="block text-xs">
+              <span class="ui-field-label">并发数量（1–5）</span>
+              <Input
+                :model-value="String(refreshForm.concurrency)"
+                type="number"
+                block
+                :disabled="refreshSettingsSaving || refreshSchedulerRunning"
+                @update:model-value="refreshForm.concurrency = Number($event) || 0"
+              />
+            </label>
+            <label class="block text-xs">
+              <span class="ui-field-label">刷新模式</span>
+              <GroupedSelectMenu
+                v-model="refreshForm.mode"
+                :options="refreshModeOptions"
+                selected-indicator="none"
+                block
+                :disabled="refreshSettingsSaving || refreshSchedulerRunning"
+                aria-label="刷新模式"
+              />
+            </label>
+          </div>
+
+          <SurfaceBox tone="muted" density="compact" wrap>
+            默认：每 10 分钟检查一次，AT 剩余 ≤ 24 小时（1440 分钟）或已过期的已入池凭据会自动调桥重登。
+            session 模式获取 ChatGPT Web Session AT；all 模式获取 Codex OAuth 个人 RT/AT（当前只映射个人凭据）。
+            单个账号登录最长约 15 分钟；失败账号冷却 30 分钟后才会再次自动尝试。
+          </SurfaceBox>
+        </div>
+      </ModalBody>
+      <ModalFooter :bordered="false">
+        <Button
+          size="xs"
+          variant="outline"
+          :disabled="refreshSettingsSaving || refreshSchedulerRunning"
+          @click="runAutomaticRefreshNow"
+        >
+          {{ refreshSchedulerRunning ? '执行中...' : '立即执行一次自动刷新' }}
+        </Button>
+        <Button
+          size="xs"
+          variant="outline"
+          :disabled="refreshSettingsSaving || refreshSchedulerRunning"
+          @click="closeRefreshSettingsModal"
+        >
+          取消
+        </Button>
+        <Button
+          size="xs"
+          variant="primary"
+          :disabled="refreshSettingsSaving || refreshSchedulerRunning"
+          @click="saveRefreshSettings"
+        >
+          {{ refreshSettingsSaving ? '保存中...' : '保存设置' }}
+        </Button>
+      </ModalFooter>
+    </ModalShell>
+
     <input
       ref="importFileInputRef"
       type="file"
@@ -539,7 +684,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Button, Checkbox, EmptyState, GroupedSelectMenu, Input, TableShell } from 'nanocat-ui'
 import type { ActionMenuItem } from 'nanocat-ui'
-import { credentialsApi } from '@/api/credentials'
+import { credentialRefreshApi, credentialsApi } from '@/api/credentials'
 import type {
   CredentialAccountStatusFilter,
   CredentialDeleteMode,
@@ -549,6 +694,11 @@ import type {
   CredentialListParams,
   CredentialPoolStatusFilter,
   CredentialRecord,
+  CredentialRefreshBatchResponse,
+  CredentialRefreshItemResult,
+  CredentialRefreshMode,
+  CredentialRefreshRuntimeStatus,
+  CredentialRefreshSettingsPatch,
   CredentialSummary,
   CredentialTone,
 } from '@/api/credentials'
@@ -1203,4 +1353,216 @@ async function handleExportAction(key: string) {
     exportBusy.value = false
   }
 }
+
+// 手动刷新 AT
+const refreshingIds = ref<Set<string>>(new Set())
+const refreshBatchBusy = ref(false)
+const refreshBusy = computed(() => refreshBatchBusy.value || refreshingIds.value.size > 0)
+const refreshModeOptions = [
+  { label: 'session（ChatGPT Web Session）', value: 'session' },
+  { label: 'all（Codex OAuth 个人 RT/AT）', value: 'all' },
+] as const
+
+function setRefreshing(id: string, active: boolean) {
+  const next = new Set(refreshingIds.value)
+  if (active) next.add(id)
+  else next.delete(id)
+  refreshingIds.value = next
+}
+
+function announceRefreshItem(item: CredentialRefreshItemResult) {
+  const label = item.email || item.id
+  if (item.status === 'success') {
+    const action = item.account_action === 'created'
+      ? '（已创建原账号）'
+      : item.account_action === 'updated'
+        ? '（已更新原账号）'
+        : ''
+    toast.success(`${label} 刷新成功${action}`)
+  } else if (item.status === 'skipped') {
+    toast.warning(`${label}：${item.message}`)
+  } else {
+    toast.error(`${label} 刷新失败：${item.message}`)
+  }
+}
+
+async function refreshOne(item: CredentialRecord) {
+  if (refreshBusy.value || refreshingIds.value.has(item.id)) return
+  setRefreshing(item.id, true)
+  try {
+    const response = await credentialRefreshApi.refreshOne(item.id)
+    announceRefreshItem(response.item)
+    await loadData(true)
+  } catch (error) {
+    toast.error(`刷新失败：${errorMessage(error)}`)
+  } finally {
+    setRefreshing(item.id, false)
+  }
+}
+
+const refreshMenuItems = computed<ActionMenuItem[]>(() => actionMenuGroups(
+  [
+    {
+      key: 'selected',
+      label: `刷新已勾选${selectedCount.value ? ` (${selectedCount.value})` : ''}`,
+      disabled: selectedCount.value === 0,
+    },
+  ],
+  [
+    {
+      key: 'filtered',
+      label: `刷新当前筛选 (${total.value})`,
+      disabled: total.value === 0,
+    },
+  ],
+  [
+    {
+      key: 'all',
+      label: `刷新全部 (${allTotal.value})`,
+      disabled: allTotal.value === 0,
+    },
+  ],
+))
+
+async function handleRefreshAction(key: string) {
+  if (refreshBusy.value) return
+  if (key !== 'selected' && key !== 'filtered' && key !== 'all') return
+  const count = key === 'selected' ? selectedCount.value : key === 'filtered' ? total.value : allTotal.value
+  if (count <= 0) {
+    toast.warning('没有可刷新的凭据')
+    return
+  }
+  if (key === 'filtered' && expiryOption.value === 'custom' && customExpiryMinutes.value <= 0) {
+    toast.warning('自定义到期时间必须大于 0')
+    return
+  }
+  const scopeLabel = key === 'selected' ? '已勾选' : key === 'filtered' ? '当前筛选' : '全部'
+  const confirmed = await confirmDialog.ask({
+    title: `刷新${scopeLabel}凭据的 AT`,
+    message: `将通过 gpt-auth-bridge 对${scopeLabel}的 ${count} 条凭据执行 session 协议登录，并把新的 access_token 写回原账号管理（未入池时按设置自动创建）。单个账号可能需要数分钟，期间请保持桥和本服务运行。`,
+    confirmText: `开始刷新 ${count} 条`,
+    cancelText: '取消',
+  })
+  if (!confirmed) return
+  refreshBatchBusy.value = true
+  try {
+    const payload = key === 'selected'
+      ? { scope: 'selected' as const, ids: [...selectedIds.value] }
+      : key === 'filtered'
+        ? { scope: 'filtered' as const, ...activeFilters() }
+        : { scope: 'all' as const }
+    const result = await credentialRefreshApi.refreshMany(payload)
+    const summary = `刷新完成：成功 ${result.success}，失败 ${result.failed}，跳过 ${result.skipped}`
+    if (result.failed > 0) toast.warning(summary)
+    else toast.success(summary)
+    const firstFailure = result.results.find(item => item.status === 'failed')
+    if (firstFailure) toast.error(`${firstFailure.email || firstFailure.id}：${firstFailure.message}`)
+    await loadData(true)
+  } catch (error) {
+    toast.error(`刷新失败：${errorMessage(error)}`)
+  } finally {
+    refreshBatchBusy.value = false
+  }
+}
+
+// 自动刷新设置
+const showRefreshSettingsModal = ref(false)
+const refreshSettingsSaving = ref(false)
+const refreshSchedulerRunning = ref(false)
+const refreshRuntime = ref<CredentialRefreshRuntimeStatus | null>(null)
+const refreshForm = reactive({
+  enabled: true,
+  interval_minutes: 10,
+  threshold_minutes: 1440,
+  concurrency: 1,
+  auto_create: true,
+  mode: 'session' as CredentialRefreshMode,
+})
+const refreshBridgeReady = computed(() => Boolean(refreshRuntime.value?.bridge?.ready))
+const refreshLastRunText = computed(() => {
+  const run = refreshRuntime.value?.scheduler?.last_run
+  if (!run) return ''
+  const labels: Record<string, string> = {
+    success: '成功',
+    partial: '部分成功',
+    failed: '失败',
+    no_due: '无到期账号',
+    disabled: '已关闭',
+    bridge_unavailable: '桥不可用',
+  }
+  const status = labels[run.status || ''] || run.status || '未知'
+  const parts = [status]
+  if (run.requested) parts.push(`请求 ${run.requested}`, `成功 ${run.success}`, `失败 ${run.failed}`)
+  if (run.message && !run.requested) parts.push(run.message)
+  return parts.join(' · ')
+})
+
+function applyRefreshRuntime(status: CredentialRefreshRuntimeStatus) {
+  refreshRuntime.value = status
+  Object.assign(refreshForm, status.settings)
+}
+
+async function loadRefreshRuntime(showError = true) {
+  try {
+    applyRefreshRuntime(await credentialRefreshApi.getRefreshSettings())
+  } catch (error) {
+    if (showError) toast.error(`读取自动刷新设置失败：${errorMessage(error)}`)
+  }
+}
+
+async function openRefreshSettingsModal() {
+  if (refreshBusy.value) return
+  showRefreshSettingsModal.value = true
+  await loadRefreshRuntime()
+}
+
+function closeRefreshSettingsModal() {
+  if (refreshSettingsSaving.value || refreshSchedulerRunning.value) return
+  showRefreshSettingsModal.value = false
+}
+
+async function saveRefreshSettings() {
+  const payload: CredentialRefreshSettingsPatch = {
+    enabled: Boolean(refreshForm.enabled),
+    interval_minutes: Math.trunc(Number(refreshForm.interval_minutes)),
+    threshold_minutes: Math.trunc(Number(refreshForm.threshold_minutes)),
+    concurrency: Math.trunc(Number(refreshForm.concurrency)),
+    auto_create: Boolean(refreshForm.auto_create),
+    mode: refreshForm.mode,
+  }
+  refreshSettingsSaving.value = true
+  try {
+    const status = await credentialRefreshApi.updateRefreshSettings(payload)
+    applyRefreshRuntime(status)
+    toast.success('自动刷新设置已保存')
+  } catch (error) {
+    toast.error(`保存失败：${errorMessage(error)}`)
+  } finally {
+    refreshSettingsSaving.value = false
+  }
+}
+
+async function runAutomaticRefreshNow() {
+  if (refreshSchedulerRunning.value) return
+  refreshSchedulerRunning.value = true
+  try {
+    const result = await credentialRefreshApi.runRefreshScheduler(true)
+    if (result.status === 'no_due') {
+      toast.info('没有 AT 即将到期或已过期的已入池凭据')
+    } else if (result.status === 'failed' || result.failed > 0) {
+      toast.warning(`自动刷新：成功 ${result.success}，失败 ${result.failed}，跳过 ${result.skipped}`)
+    } else {
+      toast.success(`自动刷新完成：成功 ${result.success}，跳过 ${result.skipped}`)
+    }
+    const firstFailure = result.results.find(item => item.status === 'failed')
+    if (firstFailure) toast.error(`${firstFailure.email || firstFailure.id}：${firstFailure.message}`)
+    await loadRefreshRuntime(false)
+    await loadData(true)
+  } catch (error) {
+    toast.error(`自动刷新失败：${errorMessage(error)}`)
+  } finally {
+    refreshSchedulerRunning.value = false
+  }
+}
+
 </script>

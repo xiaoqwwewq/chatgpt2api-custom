@@ -114,6 +114,7 @@ DATABASE_URL=postgresql://user:password@host:5432/database
 - 号池状态：已入池 / 未入池；账号状态：正常 / 异常 / 限流 / 禁用。
 - 显示 AT / RT 到期时间及剩余时间，支持已过期、1/6/12 小时、1/2/3/7 天和自定义时长筛选。
 - 导入：`11.txt` / `12.txt`（`邮箱----密码----2FA`，忽略空行）与完整版 `.jsonl`；重复项可逐项选择跳过或更新，完整版导入会同时把 `account` 写入原账号管理，缺失分组/代理自动降级并提示。
+- 导入 Session JSON 时，如果顶层没有邮箱/套餐，会自动从 `user.email`、Access Token 的 JWT profile 与 plan 声明补齐。
 - 导出：凭据版 TXT（`邮箱----密码----2FA`）与完整版 `.jsonl`（凭据 + 原账号完整信息），范围支持当前筛选、已勾选和全部记录。
 - 删除：仅删除凭据记录、仅删除原账号管理账号（凭据保留，状态变为未入池）、两边都删除。
 - 原账号管理刷新 AT 不会修改或删除凭据记录。
@@ -139,6 +140,7 @@ DATABASE_URL=postgresql://user:password@host:5432/database
 - 刷新时从「凭据管理」读取邮箱、密码、2FA 提交给桥的 `POST /api/v2/accounts/protocol-login-pipeline`（`workspaceMode: session`），成功后只把新的 `session_access_token` 写回原账号管理；**不会修改凭据管理的任何字段**。
 - 未入池凭据默认自动创建一条原账号记录（可通过请求参数 `auto_create=false` 或设置项关闭）。
 - 刷新失败会返回桥的错误信息（如需要邮箱验证），不会泄漏密码、2FA 或 Token。
+- 凭据管理页面提供单条「刷新AT」按钮、批量「刷新AT」菜单（已勾选 / 当前筛选 / 全部）以及「自动刷新设置」弹窗（查看桥状态、修改设置、立即执行一次自动刷新），无需手动调用 API。
 - 后台自动任务默认值：开启、检查间隔 10 分钟、AT 提前量 24 小时、并发 1、`auto_create=true`、模式 `session`。只处理已入池且 AT 剩余时间 ≤ 提前量（含已过期）的凭据，失败账号冷却 30 分钟后才会再次自动尝试。
 - 设置持久化在 Application Database 的 `auth_bridge_state` 表中。
 

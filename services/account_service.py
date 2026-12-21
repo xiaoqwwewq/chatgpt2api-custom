@@ -1020,11 +1020,49 @@ class AccountService:
         derived_quota, derived_restore_at, derived_unknown = self._extract_image_quota_from_limits(limits_progress)
         has_explicit_quota = self._has_value(normalized.get("quota"))
         normalized["type"] = self._normalize_account_type(normalized.get("type"))
+        access_claims = self._decode_jwt_payload(access_token)
+        access_auth_claim = access_claims.get("https://api.openai.com/auth")
+        access_auth_claim = access_auth_claim if isinstance(access_auth_claim, dict) else {}
+        if not normalized["type"]:
+            nested_account = normalized.get("account")
+            if isinstance(nested_account, dict):
+                normalized["type"] = self._normalize_account_type(
+                    nested_account.get("planType") or nested_account.get("plan_type")
+                )
+        if not normalized["type"]:
+            normalized["type"] = self._normalize_account_type(
+                access_auth_claim.get("chatgpt_plan_type")
+            )
         normalized["status"] = self._normalize_account_status(normalized.get("status"), normalized)
         normalized.pop("enabled", None)
         normalized.pop("auto_disabled", None)
-        normalized["email"] = normalized.get("email") or None
+        email = str(normalized.get("email") or "").strip()
+        if not email:
+            nested_user = normalized.get("user")
+            if isinstance(nested_user, dict):
+                email = str(nested_user.get("email") or "").strip()
+        if not email:
+            profile_claim = access_claims.get("https://api.openai.com/profile")
+            if isinstance(profile_claim, dict):
+                email = str(profile_claim.get("email") or "").strip()
+        if not email:
+            email = str(access_claims.get("email") or "").strip()
+        id_token_value = str(normalized.get("id_token") or "")
+        if not email and id_token_value:
+            id_claims = self._decode_jwt_payload(id_token_value)
+            email = str(id_claims.get("email") or "").strip()
+            if not email:
+                id_profile = id_claims.get("https://api.openai.com/profile")
+                if isinstance(id_profile, dict):
+                    email = str(id_profile.get("email") or "").strip()
+        normalized["email"] = email or None
         normalized["user_id"] = normalized.get("user_id") or None
+        if not normalized["user_id"]:
+            normalized["user_id"] = (
+                access_auth_claim.get("chatgpt_user_id")
+                or access_auth_claim.get("user_id")
+                or None
+            )
         normalized["proxy"] = str(normalized.get("proxy") or "").strip()
         source_type = normalized.get("source_type")
         if not source_type and str(normalized.get("export_type") or "").strip().lower() == "codex":
