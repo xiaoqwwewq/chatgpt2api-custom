@@ -487,6 +487,51 @@ class CredentialService:
         record = self.repository.get(credential_id)
         return self._project_one(record) if record is not None else None
 
+    def get_record(self, credential_id: str) -> dict[str, Any] | None:
+        return self.repository.get(credential_id)
+
+    def project_record(self, record: dict[str, Any]) -> dict[str, Any]:
+        return self._project_one(record)
+
+    def list_all_projections(self) -> list[dict[str, Any]]:
+        return self._project_all()
+
+    def linked_accounts(self, record: dict[str, Any]) -> list[dict[str, Any]]:
+        return self._linked_accounts(record, self._build_account_index())
+
+    def resolve_credential_ids(
+        self,
+        *,
+        scope: str = "selected",
+        credential_ids: list[str] | None = None,
+        keyword: str = "",
+        pool_status: str = "all",
+        status: str = "all",
+        at_expiry: str = "all",
+        at_expiry_minutes: int = 0,
+    ) -> list[str]:
+        if scope not in {"selected", "filtered", "all"}:
+            raise ValueError("刷新范围无效")
+        if scope == "selected":
+            return list(dict.fromkeys(
+                _clean(item) for item in (credential_ids or []) if _clean(item)
+            ))
+        projections = self._project_all()
+        if scope == "filtered":
+            projections = [
+                item
+                for item in projections
+                if self._matches_filters(
+                    item,
+                    keyword=keyword,
+                    pool_status=pool_status,
+                    status=status,
+                    at_expiry=at_expiry,
+                    at_expiry_minutes=at_expiry_minutes,
+                )
+            ]
+        return [_clean(item.get("id")) for item in projections if _clean(item.get("id"))]
+
     def lookup_by_email(self, email: str) -> dict[str, Any] | None:
         key = _email_key(email)
         if not key:

@@ -13,6 +13,7 @@ from api import accounts, ai, credentials, image_tasks, prompts, system
 from api.errors import install_exception_handlers
 from api.support import resolve_web_asset, start_account_lifecycle_watcher
 from services.account_service import account_service
+from services.auth_bridge_service import auth_bridge_service
 from services.backup_service import backup_service
 from services.config import config
 from services.dashboard_metrics_service import dashboard_metrics_service
@@ -94,10 +95,12 @@ def create_app() -> FastAPI:
             stop_event,
         )
         backup_service.start()
+        auth_bridge_service.start_scheduler()
         try:
             yield
         finally:
             stop_event.set()
+            auth_bridge_service.stop_scheduler()
             thread.join(timeout=1)
             dashboard_metrics_thread.join(timeout=1)
             await run_in_threadpool(cleanup_thread.join, RETENTION_SHUTDOWN_TIMEOUT_SECS)

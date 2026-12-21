@@ -28,6 +28,16 @@ ChatGPT2API 定制版 v3.2.11-cred（Windows x64）
 - POST /api/credentials/export          导出（scope、variant、ids/filters）
 - POST /api/credentials/delete          批量删除（ids、mode=record|pool|both）
 
+【协议刷新 AT（gpt-auth-bridge）】
+- 手动 API：POST /api/credentials/{id}/refresh-at（单个）或 POST /api/credentials/refresh-at（批量/按筛选）。
+- 查看/修改自动任务：GET/POST /api/credentials/refresh-settings；查看桥状态：GET /api/credentials/bridge/status。
+- 自动任务默认：开启，每 10 分钟检查一次，AT 剩余 ≤ 24 小时或已过期的已入池凭据自动调桥重登，并发 1，
+  未入池凭据默认自动创建原账号（auto_create=true），模式 session。
+- 需要另行启动 gpt-auth-bridge（默认 http://127.0.0.1:4173）；可用环境变量 GPT_AUTH_BRIDGE_URL 修改地址，
+  GPT_AUTH_BRIDGE_TOKEN 可选作为 X-Bridge-Token 请求头。
+- 刷新只更新原账号管理的 access_token，不会修改或删除凭据管理里的邮箱/密码/2FA。
+- 手动刷新可能等待数分钟，请给调用方设置足够长的超时。
+
 【数据在哪】
 data\ 目录（数据库、日志、图片、窗口缓存）和 config.json 都在 exe 旁边。
 整个文件夹可以直接拷到 U 盘或别的电脑，数据跟着走。

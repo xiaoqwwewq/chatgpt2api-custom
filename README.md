@@ -131,6 +131,39 @@ DATABASE_URL=postgresql://user:password@host:5432/database
 | `/api/credentials/export` | POST | 导出（`scope`、`variant`、`ids` / 筛选条件） |
 | `/api/credentials/delete` | POST | 批量删除（`ids`、`mode=record|pool|both`） |
 
+## gpt-auth-bridge 协议刷新（v3.2.11-cred 新增）
+
+「凭据管理」支持通过独立的 [gpt-auth-bridge](https://github.com/xiaoqwwewq/gpt-auth-bridge) 协议登录刷新原账号的 Web Session AT（默认 `session` 模式，也支持 `all` 模式获取 Codex OAuth 的个人 RT/AT）。两个服务独立运行、通过本机 HTTP 配合，桥不需要合并进本项目。
+
+- 桥服务默认地址：`http://127.0.0.1:4173`，可通过环境变量 `GPT_AUTH_BRIDGE_URL` 修改；可选 `GPT_AUTH_BRIDGE_TOKEN` 会以 `X-Bridge-Token` 请求头发送。
+- 刷新时从「凭据管理」读取邮箱、密码、2FA 提交给桥的 `POST /api/v2/accounts/protocol-login-pipeline`（`workspaceMode: session`），成功后只把新的 `session_access_token` 写回原账号管理；**不会修改凭据管理的任何字段**。
+- 未入池凭据默认自动创建一条原账号记录（可通过请求参数 `auto_create=false` 或设置项关闭）。
+- 刷新失败会返回桥的错误信息（如需要邮箱验证），不会泄漏密码、2FA 或 Token。
+- 后台自动任务默认值：开启、检查间隔 10 分钟、AT 提前量 24 小时、并发 1、`auto_create=true`、模式 `session`。只处理已入池且 AT 剩余时间 ≤ 提前量（含已过期）的凭据，失败账号冷却 30 分钟后才会再次自动尝试。
+- 设置持久化在 Application Database 的 `auth_bridge_state` 表中。
+
+管理接口（管理员 Bearer Key）：
+
+| 接口 | 方法 | 说明 |
+| --- | --- | --- |
+| `/api/credentials/refresh-settings` | GET | 查看自动刷新设置、桥状态和调度器最近运行结果 |
+| `/api/credentials/refresh-settings` | POST | 修改设置：`enabled`、`interval_minutes`、`threshold_minutes`、`concurrency`、`auto_create`、`mode` |
+| `/api/credentials/bridge/status` | GET | 实时检查 gpt-auth-bridge `/api/ready` 状态 |
+| `/api/credentials/{id}/refresh-at` | POST | 手动刷新单个凭据，body 可选 `{ "mode": "session", "auto_create": true }` |
+| `/api/credentials/refresh-at` | POST | 批量刷新，支持 `ids` 或 `scope=selected|filtered|all` 及筛选条件、`mode`、`auto_create`、`concurrency` |
+| `/api/credentials/refresh-scheduler/run` | POST | 立即执行一次自动刷新扫描（`force=true` 时忽略 enabled 开关） |
+
+手动刷新接口会等到桥完成登录后返回结果，单个账号可能需要数分钟，请把调用方超时设置得足够长。桥需要单独启动并配置代理：
+
+```powershell
+cd D:\Programs\gpt-auth-bridge
+npm ci
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m playwright install chromium
+Copy-Item config.example.env .env   # 配置 OPENAI_PROXY_URL 等
+npm start
+```
+
 ## 桌面版（Windows）
 
 到 [Releases](https://github.com/xiaoqwwewq/chatgpt2api-custom/releases) 下载：

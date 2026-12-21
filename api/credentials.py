@@ -7,6 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from api.support import require_admin
+from services.auth_bridge_service import AuthBridgeError, auth_bridge_service
 from services.credential_service import (
     CredentialConflictError,
     credential_service,
@@ -59,6 +60,33 @@ class CredentialExportRequest(BaseModel):
     status: AccountStatusFilter = "all"
     at_expiry: ExpiryFilter = "all"
     at_expiry_minutes: int = Field(default=0, ge=0, le=5256000)
+
+
+class CredentialRefreshRequest(BaseModel):
+    ids: list[str] = Field(default_factory=list)
+    scope: ExportScope = "selected"
+    mode: Literal["session", "all"] | None = None
+    auto_create: bool | None = None
+    concurrency: int | None = Field(default=None, ge=1, le=5)
+    keyword: str = ""
+    pool_status: PoolStatusFilter = "all"
+    status: AccountStatusFilter = "all"
+    at_expiry: ExpiryFilter = "all"
+    at_expiry_minutes: int = Field(default=0, ge=0, le=5256000)
+
+
+class CredentialSingleRefreshRequest(BaseModel):
+    mode: Literal["session", "all"] | None = None
+    auto_create: bool | None = None
+
+
+class CredentialRefreshSettingsRequest(BaseModel):
+    enabled: bool | None = None
+    interval_minutes: int | None = Field(default=None, ge=1, le=10080)
+    threshold_minutes: int | None = Field(default=None, ge=1, le=43200)
+    concurrency: int | None = Field(default=None, ge=1, le=5)
+    auto_create: bool | None = None
+    mode: Literal["session", "all"] | None = None
 
 
 def _raise_http_error(exc: Exception) -> None:
@@ -178,6 +206,106 @@ def create_router() -> APIRouter:
             )
         except Exception as exc:
             _raise_http_error(exc)
+
+    @router.get("/api/credentials/refresh-settings")
+    async def get_refresh_settings(authorization: str | None = Header(default=None)):
+        require_admin(authorization)
+        return await run_in_threadpool(auth_bridge_service.runtime_status, refresh_bridge=False)
+
+    @router.post("/api/credentials/refresh-settings")
+    async def update_refresh_settings(
+        body: CredentialRefreshSettingsRequest,
+        authorization: str | None = Header(default=None),
+    ):
+        require_admin(authorization)
+        patch = body.model_dump(exclude_none=True)
+        if not patch:
+            raise HTTPException(status_code=400, detail={"error": "没有可更新的设置"})
+        try:
+            await run_in_threadpool(auth_bridge_service.update_settings, patch)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={"error": str(exc)}) from exc
+        return await run_in_threadpool(auth_bridge_service.runtime_status, refresh_bridge=False)
+
+    @router.get("/api/credentials/bridge/status")
+    async def get_bridge_status(authorization: str | None = Header(default=None)):
+        require_admin(authorization)
+        return await run_in_threadpool(auth_bridge_service.runtime_status, refresh_bridge=True)
+
+    @router.post("/api/credentials/refresh-at")
+    async def refresh_credentials_batch(
+        body: CredentialRefreshRequest,
+        authorization: str | None = Header(default=None),
+    ):
+        require_admin(authorization)
+        if body.at_expiry == "within" and body.at_expiry_minutes <= 0:
+            raise HTTPException(status_code=400, detail={"error": "请提供有效的即将到期时间"})
+        try:
+            ids = await run_in_threadpool(
+                credential_service.resolve_credential_ids,
+                scope=body.scope,
+                credential_ids=body.ids,
+                keyword=body.keyword,
+                pool_status=body.pool_status,
+                status=body.status,
+                at_expiry=body.at_expiry,
+                at_expiry_minutes=body.at_expiry_minutes,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={"error": str(exc)}) from exc
+        if not ids:
+            raise HTTPException(status_code=400, detail={"error": "没有符合条件或已选择的凭据"})
+        try:
+            return await run_in_threadpool(
+                auth_bridge_service.refresh_credentials,
+                ids,
+                mode=body.mode,
+                auto_create=body.auto_create,
+                concurrency=body.concurrency,
+                trigger="manual",
+            )
+        except AuthBridgeError as exc:
+            raise HTTPException(status_code=503, detail={"error": str(exc)}) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={"error": str(exc)}) from exc
+
+    @router.post("/api/credentials/refresh-scheduler/run")
+    async def run_refresh_scheduler(
+        force: bool = Query(default=True),
+        authorization: str | None = Header(default=None),
+    ):
+        require_admin(authorization)
+        try:
+            return await run_in_threadpool(auth_bridge_service.run_scheduled_refresh, force=force)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail={"error": f"自动刷新执行失败: {exc}"}) from exc
+
+    @router.post("/api/credentials/{credential_id}/refresh-at")
+    async def refresh_credential(
+        credential_id: str,
+        body: CredentialSingleRefreshRequest | None = None,
+        authorization: str | None = Header(default=None),
+    ):
+        require_admin(authorization)
+        item = await run_in_threadpool(credential_service.get_record, credential_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail={"error": "凭据不存在"})
+        options = body or CredentialSingleRefreshRequest()
+        try:
+            result = await run_in_threadpool(
+                auth_bridge_service.refresh_credentials,
+                [credential_id],
+                mode=options.mode,
+                auto_create=options.auto_create,
+                concurrency=1,
+                trigger="manual",
+            )
+        except AuthBridgeError as exc:
+            raise HTTPException(status_code=503, detail={"error": str(exc)}) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={"error": str(exc)}) from exc
+        results = result.get("results") or []
+        return {"item": results[0] if results else None, "summary": {key: value for key, value in result.items() if key != "results"}}
 
     @router.post("/api/credentials")
     async def create_credential(
