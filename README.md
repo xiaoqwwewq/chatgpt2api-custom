@@ -107,6 +107,50 @@ DATABASE_URL=postgresql://user:password@host:5432/database
 
 完整的升级、备份、PostgreSQL 和故障排查说明见 [部署文档](./docs/deployment.md)。
 
+## 凭据管理（v3.2.11-cred 定制）
+
+导航新增「凭据管理」页面，独立保存邮箱、密码和 2FA，并按邮箱（不区分大小写，辅助账号 ID）关联原账号管理：
+
+- 号池状态：已入池 / 未入池；账号状态：正常 / 异常 / 限流 / 禁用。
+- 显示 AT / RT 到期时间及剩余时间，支持已过期、1/6/12 小时、1/2/3/7 天和自定义时长筛选。
+- 导入：`11.txt` / `12.txt`（`邮箱----密码----2FA`，忽略空行）与完整版 `.jsonl`；重复项可逐项选择跳过或更新，完整版导入会同时把 `account` 写入原账号管理，缺失分组/代理自动降级并提示。
+- 导出：凭据版 TXT（`邮箱----密码----2FA`）与完整版 `.jsonl`（凭据 + 原账号完整信息），范围支持当前筛选、已勾选和全部记录。
+- 删除：仅删除凭据记录、仅删除原账号管理账号（凭据保留，状态变为未入池）、两边都删除。
+- 原账号管理刷新 AT 不会修改或删除凭据记录。
+
+外部软件读取凭据与关联状态（使用管理员 Bearer Key）：
+
+| 接口 | 方法 | 说明 |
+| --- | --- | --- |
+| `/api/credentials` | GET | 凭据列表，支持 `keyword`、`pool_status`、`status`、`at_expiry`、`at_expiry_minutes`、`page`、`page_size` |
+| `/api/credentials/lookup` | GET | 按 `email` 查询单条凭据及关联账号状态 |
+| `/api/credentials/{id}` | GET | 按凭据 ID 查询 |
+| `/api/credentials` | POST | 手动新增凭据 |
+| `/api/credentials/{id}` | POST | 编辑凭据 |
+| `/api/credentials/import` | POST | 导入（`content`、`duplicate_action`、`account_action`） |
+| `/api/credentials/export` | POST | 导出（`scope`、`variant`、`ids` / 筛选条件） |
+| `/api/credentials/delete` | POST | 批量删除（`ids`、`mode=record|pool|both`） |
+
+## 桌面版（Windows）
+
+到 [Releases](https://github.com/xiaoqwwewq/chatgpt2api-custom/releases) 下载：
+
+| 文件 | 说明 |
+| --- | --- |
+| `ChatGPT2API-v3.2.11-cred-win-x64-portable.zip` | 便携版，解压到任意目录，双击 `ChatGPT2API.exe` |
+| `ChatGPT2API-v3.2.11-cred-win-x64-setup.exe` | 安装包，装到当前用户目录，无需管理员权限 |
+
+首次启动会自动生成管理密钥并写入 `config.json` 与 `data/first-run-key.txt`；端口被占用时自动顺延。自己从源码打包：
+
+```powershell
+uv sync
+cd web-vue && npm ci && npm run build && cd ..
+# 构建产物复制到 web_dist，并准备 tiktoken_cache 后：
+uv run pyinstaller ChatGPT2API.spec
+```
+
+安装包用 Inno Setup 6 编译 `installer/ChatGPT2API.iss`。
+
 ## 核心能力
 
 通用 UI 组件、主题和基础交互来自 [yukkcat/nanocat-ui](https://github.com/yukkcat/nanocat-ui)；本项目负责业务页面、后端状态投影和产品流程。

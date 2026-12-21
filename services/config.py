@@ -22,10 +22,11 @@ from services.storage.configuration_repository import (
     system_settings_repository,
 )
 
-BASE_DIR = Path(__file__).resolve().parents[1]
+from utils.app_paths import BASE_DIR, resolve_asset_file
+
 DATA_DIR = BASE_DIR / "data"
 CONFIG_FILE = BASE_DIR / "config.json"
-VERSION_FILE = BASE_DIR / "VERSION"
+VERSION_FILE = resolve_asset_file("VERSION")
 
 _REMOVED_TOP_LEVEL_SETTINGS = (
     "auto_relogin_after_refresh",

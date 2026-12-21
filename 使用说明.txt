@@ -1,0 +1,49 @@
+ChatGPT2API 定制版 v3.2.11-cred（Windows x64）
+==========================================
+
+本版本在 yukkcat/chatgpt2api v3.2.11 基础上新增「凭据管理」页面与配套接口。
+
+【怎么用】
+1. 双击 ChatGPT2API.exe。
+2. 首次启动会弹窗显示管理密钥，同时写入 data\first-run-key.txt。
+3. 程序会打开控制台窗口，地址默认 http://127.0.0.1:3000 。
+4. 关闭窗口即停止服务。
+
+【凭据管理】
+- 导航栏新增「凭据管理」页面，独立保存 邮箱 / 密码 / 2FA，并按邮箱关联原账号管理。
+- 支持导入 11.txt / 12.txt（每行：邮箱----密码----2FA，空行忽略）和完整版 .jsonl。
+- 完整版 .jsonl 导入时会同时把 account 信息写入原账号管理；分组/代理不存在会自动降级并提示。
+- 支持按号池状态（已入池/未入池）、账号状态（正常/异常/限流/禁用）和 AT 即将到期时间（1/6/12 小时，1/2/3/7 天或自定义）筛选。
+- 支持两种导出：凭据版 TXT（邮箱----密码----2FA）和完整版 .jsonl（凭据 + 原账号信息）。
+- 删除支持三种方式：仅删除凭据记录、仅删除原账号管理账号、两边都删除。
+- 原账号管理刷新 AT 不会修改或删除凭据管理的记录。
+
+【外部软件接口】（需管理员 Bearer Key）
+- GET  /api/credentials                 列表与筛选（支持 keyword/pool_status/status/at_expiry/at_expiry_minutes/page/page_size）
+- GET  /api/credentials/lookup?email=   按邮箱查询凭据与关联状态
+- GET  /api/credentials/{id}            按凭据 ID 查询
+- POST /api/credentials                 手动新增
+- POST /api/credentials/{id}            编辑
+- POST /api/credentials/import          导入（content、duplicate_action、account_action）
+- POST /api/credentials/export          导出（scope、variant、ids/filters）
+- POST /api/credentials/delete          批量删除（ids、mode=record|pool|both）
+
+【数据在哪】
+data\ 目录（数据库、日志、图片、窗口缓存）和 config.json 都在 exe 旁边。
+整个文件夹可以直接拷到 U 盘或别的电脑，数据跟着走。
+端口被占用时会自动顺延到 3001、3002……
+
+【注意】
+- 管理密钥只保存在本机：config.json 和 data\first-run-key.txt。
+  不要发给任何人，也不要截图上传。
+- 凭据管理保存的密码和 2FA 为明文，导出文件也包含敏感信息，请只在可信环境保存。
+- 需要 WebView2 运行时显示内置窗口（Win10/11 一般已自带），
+  没有时会自动改用系统浏览器打开控制台。
+- 防火墙提示只需允许「专用网络」，服务只监听 127.0.0.1。
+
+【卸载】
+直接删除整个文件夹即可，不写注册表。
+
+上游项目：https://github.com/yukkcat/chatgpt2api
+定制仓库：https://github.com/xiaoqwwewq/chatgpt2api-custom
+许可证：AGPL-3.0-only

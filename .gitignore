@@ -57,3 +57,6 @@ scripts/test_*.py
 scripts/image_upscale/node_modules/
 web/
 .playwright-cli/
+
+# 打包用 tiktoken 离线缓存
+tiktoken_cache/

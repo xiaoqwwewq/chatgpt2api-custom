@@ -39,6 +39,10 @@ _Avoid_: Image generation concurrency, import batch size
 A local bearer credential that identifies a caller and grants control-panel capabilities.
 _Avoid_: Upstream account, access token
 
+**Credential Record**:
+An administrator-managed email, password and 2FA entry stored separately from Upstream Accounts. It links to an Upstream Account by case-insensitive email, with its stored account ID as an auxiliary lookup hint; the link is derived on read and is never written into the Upstream Account record.
+_Avoid_: Upstream Account, User Key, login session
+
 **Capability**:
 A named control-panel permission currently represented by `admin_console` or `studio`.
 _Avoid_: Page visibility, role check
@@ -124,6 +128,7 @@ _Avoid_: A global repository for settings, logs, images, and task state
 ## Relationships
 
 - A **User Key** grants one or more **Capabilities** and owns its submitted **Image Tasks** and **Editable File Tasks**.
+- A **Credential Record** persists login credentials independently; refreshing an **Upstream Account** never modifies or deletes it, and deleting the **Upstream Account** leaves the record linked as not in the account pool.
 - An **Upstream Account** owns one set of **Upstream Credentials**; the Refresh Token renews the Access Token, while account and quota synchronization is a separate operation.
 - **Account Processing Concurrency** limits remote maintenance per active **Upstream Account** and reserves one slot for each complete local atomic account batch; it does not limit Image Task execution slots.
 - An **Image Task** produces zero or more **Image Assets** and exposes one terminal result.

@@ -30,6 +30,12 @@ export const appRoutes: RouteRecordRaw[] = [
         meta: { requiredCapability: 'admin_console', management: true },
       },
       {
+        path: 'credentials',
+        name: 'credentials',
+        component: () => import('@/views/Credentials.vue'),
+        meta: { requiredCapability: 'admin_console', management: true },
+      },
+      {
         path: 'settings',
         name: 'settings',
         component: () => import('@/views/Settings.vue'),
