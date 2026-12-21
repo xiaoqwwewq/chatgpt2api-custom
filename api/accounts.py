@@ -37,6 +37,7 @@ from services.account_operation_events import (
     project_account_operation_presentation,
 )
 from services.account_import_job import RemoteImportJobConflictError
+from services.account_credentials import access_token_structure_issue
 from services.account_test_service import account_test_service
 from services.account_service import account_service
 from services.account_view import account_detail, account_memory_state, account_row, account_status_category
@@ -1386,6 +1387,22 @@ def create_router() -> APIRouter:
         tokens = _unique_tokens([*body.tokens, *payload_tokens])
         if not tokens:
             raise HTTPException(status_code=400, detail={"error": "tokens is required"})
+        invalid_tokens = []
+        for token in tokens:
+            issue = access_token_structure_issue(token)
+            if issue:
+                invalid_tokens.append({
+                    "token": anonymize_token(token),
+                    "error": issue,
+                })
+        if invalid_tokens:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": f"access_token 格式无效：{invalid_tokens[0]['error']}",
+                    "errors": invalid_tokens[:50],
+                },
+            )
         try:
             if account_payloads:
                 result = await run_in_threadpool(

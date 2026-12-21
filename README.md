@@ -141,8 +141,9 @@ DATABASE_URL=postgresql://user:password@host:5432/database
 - 未入池凭据默认自动创建一条原账号记录（可通过请求参数 `auto_create=false` 或设置项关闭）。
 - 刷新失败会返回桥的错误信息（如需要邮箱验证），不会泄漏密码、2FA 或 Token。
 - 凭据管理页面提供单条「刷新AT」按钮、批量「刷新AT」菜单（已勾选 / 当前筛选 / 全部）以及「自动刷新设置」弹窗（查看桥状态、修改设置、立即执行一次自动刷新），无需手动调用 API。
-- 后台自动任务默认值：开启、检查间隔 10 分钟、AT 提前量 24 小时、并发 1、`auto_create=true`、模式 `session`。只处理已入池且 AT 剩余时间 ≤ 提前量（含已过期）的凭据，失败账号冷却 30 分钟后才会再次自动尝试。
+- 后台自动任务默认值：开启、检查间隔 10 分钟、AT 提前量 24 小时、并发 1、`auto_create=true`、模式 `session`。只处理已入池且 AT 剩余时间 ≤ 提前量（含已过期）或 AT 状态已失效的凭据，失败账号冷却 30 分钟后才会再次自动尝试。
 - 设置持久化在 Application Database 的 `auth_bridge_state` 表中。
+- 反向推送：gpt-auth-bridge 的「ChatGPT2API 推送」目标调用本项目的 `POST /api/credentials/import`（`duplicate_action=update`、`account_action=update`），同时更新凭据记录和原账号；只接收 Web Session（`session_access_token`），同一邮箱优先 Web Session 账号。可选择在导入成功后调用 `POST /api/accounts/sync` 进行同步验证。
 
 管理接口（管理员 Bearer Key）：
 

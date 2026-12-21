@@ -80,7 +80,7 @@
 
 - 导航新增「凭据管理」页面。
 - 独立凭据表 `credential_records`，存邮箱、密码、2FA、备注、创建/更新时间、可选 `account_id` 提示。
-- 按邮箱（不区分大小写）关联原账号管理，辅助使用账号 ID 提示。
+- 按邮箱（不区分大小写）关联原账号管理，辅助使用账号 ID 提示；同一邮箱同时有 Web Session 与 Codex OAuth 账号时优先 Web Session（`source_type=web`）。
 - 显示：号池状态（已入池 / 未入池）、原账号状态（正常 / 异常 / 限流 / 禁用）、AT/RT 到期时间、剩余时间、到期状态标签。
 - 筛选：关键词、号池状态、账号状态、AT 到期筛选（已过期、1/6/12 小时、1/2/3/7 天、自定义小时/天数）。
 - 手动新增、编辑凭据；密码和 2FA 页面默认打码，支持显示/隐藏和复制。
@@ -115,7 +115,8 @@
 - 支持环境变量：
   - `GPT_AUTH_BRIDGE_URL`：桥地址，默认 `http://127.0.0.1:4173`；
   - `GPT_AUTH_BRIDGE_TOKEN`：可选，作为 `X-Bridge-Token` 头发送。
-- 刷新失败返回桥的错误信息（如需要邮箱验证），不把密码、2FA 或 Token 写入响应/日志。
+- 刷新失败返回桥的错误信息（含 validationFailure 的 code / stage / reason），不把密码、2FA 或 Token 写入响应/日志；每个刷新结果保留 gpt-auth-bridge 返回的逐条日志（最多 300 条，敏感值脱敏）。
+- 单条、批量刷新和自动刷新都会返回逐条结果与日志；控制台「刷新AT」后显示「AT 刷新结果与日志」弹窗，自动刷新设置弹窗也可查看最近一次自动刷新的日志。
 
 ### 2.5 手动刷新 API 与页面按钮
 
@@ -126,7 +127,7 @@
 ### 2.6 自动定时任务
 
 - 默认开启：检查间隔 10 分钟、AT 提前量 24 小时（1440 分钟）、并发 1、`auto_create=true`、模式 `session`。
-- 只处理已入池且 `at_expires_in_seconds <= 阈值`（含已过期）的凭据；`at_expires_in_seconds` 未知的跳过。
+- 只处理已入池且（AT 剩余时间 ≤ 阈值（含已过期），或 AT 状态为失效）的凭据；AT 剩余时间未知且 AT 状态不是失效的凭据跳过。
 - 失败账号在内存中冷却 30 分钟后才会再次自动尝试。
 - 桥未运行或 `/api/ready` 未就绪时，本次记录为 `bridge_unavailable` 并跳过，不改动账号。
 - 设置持久化在 `auth_bridge_state` 表；调度器线程随应用生命周期启动和停止。
@@ -163,7 +164,9 @@
 - 后端 `AccountService._normalize_account` 在缺少顶层邮箱/套餐时：
   - 邮箱从 `user.email`、Access Token JWT 的 `https://api.openai.com/profile.email`、JWT `email`、ID Token 中补齐；
   - 套餐从 `account.planType` / `account.plan_type` / JWT 的 `chatgpt_plan_type` 补齐；
-  - `user_id` 缺失时从 JWT 的 `chatgpt_user_id` / `user_id` 补齐。
+  - `user_id` 缺失时从 Session JSON 的 `user.id`、JWT 的 `chatgpt_user_id` / `user_id` 补齐；
+  - `account_id` 缺失时从 Session JSON 的 `account.id`、JWT 的 `chatgpt_account_id` 补齐。
+- 导入前校验 access_token：JWT 形式必须是三段且 header / payload 可解码、`exp` 合法；格式损坏会返回 400 并附错误原因，不再把损坏 token 写入账号或同步为 401。
 - 适用于 Session JSON、Access Token、CPA、Sub2API、完整备份等所有带 access_token 的导入路径。
 
 ## 3. 以前可能存在的问题（本次解决或记录）
@@ -177,10 +180,8 @@
 7. **手动 curl 不友好**：已增加页面按钮、批量菜单和自动刷新设置弹窗。
 8. **完整版导出/导入缺少分组代理时的兼容性**：缺失账号组/代理组自动降级为未分组/默认出口并在导入结果中提示。
 9. **AT 到期时间观察**：AT 从 Access Token JWT 的 `exp` 解析；RT 到期时间：上游账号数据通常没有单独字段且 RT 常为不透明字符串，因此页面显示「未知」，除非账号记录字段或 RT 自身带可解析的 `exp`。
-10. **一次已确认的异常现象（需注意）**：某次用户通过网页导入 Session JSON 后，ChatGPT2API 数据库里保存的 access_token 与导出文件中的原始 token 不一致（原始 token 请求 `https://chatgpt.com/backend-api/me` 返回 200，数据库里的 token 被改坏，返回 401 `Could not parse your authentication token`）。在干净测试环境中通过 API 导入同一文件时可完整保存并与原文一致（0 字节差异），同步流程也不会改动 token；暂未定位到该次副本被改动的外部来源。建议：
-    - 删除异常旧账号；
-    - 优先使用凭据管理中的「刷新AT」按钮，由后端直接调用桥获取 token 并写回，避免浏览器复制粘贴链路；
-    - 若必须手动导入，只用「导入 Access Token」粘贴纯 accessToken 字符串，并在导入后确认账号状态正常。
+10. **已修复（2026-12-21）：损坏 Session JSON 被导入并导致 401。** 实测可复现一种损坏 token：源文件中的 `accessToken` 有 5 段 32 字符被同一占位串替换，仍为 2081 字符且 header 完整。现在导入接口在写入前校验 JWT 结构（三段、header/payload 可解码、exp 合法），拒绝此 token 并返回明确错误；账号加载路径仍保留已有异常记录用于查看，不会在启动时静默删除。Session JSON 的 `user.id` / `account.id` 也作为识别字段兜底。建议继续使用源文件或后端刷新，避免复制粘贴链路。
+    - 删除异常旧账号后重新导入，或使用凭据管理的「刷新AT」由后端调用桥获取 token 并写回，是两种可行修复方式。
 11. **Codex OAuth client_id 差异**：gpt-auth-bridge 的 `all` 模式使用 Codex 客户端 `app_EMoamEEZ73f0CkXaXp7hrann`，本项目原内置 RT 刷新使用平台客户端 `app_2SKx67EdpoN0G6j64rFvigXD`。当前默认只使用 `session` 模式刷新 Web Session AT，不依赖该 Codex RT；若未来启用 `all` 模式并希望用 RT 自动续期，需要按来源调整刷新用 client_id 并实测。
 
 ## 4. 代码与文件目录
@@ -273,7 +274,8 @@ ChatGPT2API 从响应中提取 session_access_token
 - 前端 `npm run build` 通过；浏览器桌面视口验证「凭据管理」页面渲染、导入弹窗和导航入口正常。
 - PyInstaller 打包后的 exe 启动验证：`/version` 返回 `3.2.11-cred`，`/api/credentials/refresh-settings` 可返回设置/桥状态/调度器状态；Inno Setup 安装包编译成功。
 - 真实 gpt-auth-bridge 服务：`npm run check:runtime` 通过（Python 3.13.1、curl_cffi 0.17.0、Playwright Chromium），启动后 `/api/ready` 返回 `ok: true`；用户已用真实账号在桥网页完成协议登录（日志显示 ChatGPT Web Session 回调成功）。
-- 尚未验证：由 ChatGPT2API 后端经真实桥、真实账号完成一次端到端刷新（需要真实账号与可用代理配合实测）。
+- 2026-12-21 修复后验证：隔离的源码服务 + 复制的 Application Database 调用 `POST /api/credentials/{id}/refresh-at`，真实桥用真实账号执行 `session` 模式成功（`account_action=updated`，返回 32 条逐条日志，账号 access_token 已更新）；期间也观察到一次首次 Turnstile 超时失败，重试后成功。损坏 token 的 `POST /api/accounts` 导入返回 400。前端 `npm run build` 通过。
+- 尚未验证：`all` 模式经真实桥的端到端刷新（需要真实账号与可用代理配合实测）；前端新弹窗的真实浏览器点击回归尚未执行（仅完成构建）。
 
 ## 8. Git 提交记录
 
@@ -290,4 +292,4 @@ ChatGPT2API 从响应中提取 session_access_token
 - 自动刷新每 10 分钟仅在 ChatGPT2API 进程存活时运行；关闭程序即停止。
 - gpt-auth-bridge 需要另行安装、启动和维护（Node.js、Python venv、Playwright Chromium、代理 `.env`），未被打进本项目的便携版 zip。
 - 桥无内置鉴权，务必只监听 `127.0.0.1`；如需对外暴露，应在反向代理层加认证，或在桥中增加 `X-Bridge-Token` 校验（本项目已支持发送该请求头）。
-- 建议后续对异常 Session JSON 导入增加 token JWT 合法性校验（至少校验 header/payload 可 base64 解码且含 `exp`/`client_id`），在导入阶段直接拒绝被改坏的 token。
+- 建议后续对异常 Session JSON 导入增加 token JWT 合法性校验（至少校验 header/payload 可 base64 解码且含 `exp`/`client_id`），在导入阶段直接拒绝被改坏的 token。 **（2026-12-21 已实现：见 2.9 与 3.10。）**

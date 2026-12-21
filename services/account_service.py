@@ -16,6 +16,7 @@ from services.account_credentials import (
     ACCESS_TOKEN_REFRESH_SKEW_SECONDS,
     access_token_expires_in_seconds,
     access_token_issued_at,
+    access_token_structure_issue,
     decode_access_token_payload,
     project_upstream_credential_availability,
 )
@@ -1023,12 +1024,14 @@ class AccountService:
         access_claims = self._decode_jwt_payload(access_token)
         access_auth_claim = access_claims.get("https://api.openai.com/auth")
         access_auth_claim = access_auth_claim if isinstance(access_auth_claim, dict) else {}
+        nested_account = normalized.get("account")
+        nested_account = nested_account if isinstance(nested_account, dict) else {}
+        nested_user = normalized.get("user")
+        nested_user = nested_user if isinstance(nested_user, dict) else {}
         if not normalized["type"]:
-            nested_account = normalized.get("account")
-            if isinstance(nested_account, dict):
-                normalized["type"] = self._normalize_account_type(
-                    nested_account.get("planType") or nested_account.get("plan_type")
-                )
+            normalized["type"] = self._normalize_account_type(
+                nested_account.get("planType") or nested_account.get("plan_type")
+            )
         if not normalized["type"]:
             normalized["type"] = self._normalize_account_type(
                 access_auth_claim.get("chatgpt_plan_type")
@@ -1038,9 +1041,7 @@ class AccountService:
         normalized.pop("auto_disabled", None)
         email = str(normalized.get("email") or "").strip()
         if not email:
-            nested_user = normalized.get("user")
-            if isinstance(nested_user, dict):
-                email = str(nested_user.get("email") or "").strip()
+            email = str(nested_user.get("email") or "").strip()
         if not email:
             profile_claim = access_claims.get("https://api.openai.com/profile")
             if isinstance(profile_claim, dict):
@@ -1059,8 +1060,16 @@ class AccountService:
         normalized["user_id"] = normalized.get("user_id") or None
         if not normalized["user_id"]:
             normalized["user_id"] = (
-                access_auth_claim.get("chatgpt_user_id")
+                nested_user.get("id")
+                or access_auth_claim.get("chatgpt_user_id")
                 or access_auth_claim.get("user_id")
+                or None
+            )
+        normalized["account_id"] = normalized.get("account_id") or None
+        if not normalized["account_id"]:
+            normalized["account_id"] = (
+                nested_account.get("id")
+                or access_auth_claim.get("chatgpt_account_id")
                 or None
             )
         normalized["proxy"] = str(normalized.get("proxy") or "").strip()
@@ -2643,6 +2652,8 @@ class AccountService:
         access_token = AccountService._account_payload_token(item)
         if not access_token:
             return None
+        if access_token_structure_issue(access_token):
+            return None
         payload = dict(item)
         payload.pop("accessToken", None)
         if not restore:
@@ -2811,6 +2822,8 @@ class AccountService:
             if not access_token:
                 continue
             input_tokens.append(access_token)
+            if access_token_structure_issue(access_token):
+                continue
             current = deduped.get(access_token, {})
             deduped[access_token] = {**current, **payload, "access_token": access_token}
 
@@ -3284,6 +3297,10 @@ class AccountService:
             replacement_access_token = str(
                 normalized_updates.pop("access_token", "") or ""
             ).strip()
+            if replacement_access_token:
+                replacement_issue = access_token_structure_issue(replacement_access_token)
+                if replacement_issue:
+                    raise ValueError(f"access_token 格式无效：{replacement_issue}")
             next_access_token = replacement_access_token or access_token
             resolved_replacement = self._resolve_access_token_locked(next_access_token)
             if (

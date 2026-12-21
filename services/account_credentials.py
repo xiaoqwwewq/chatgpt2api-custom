@@ -37,6 +37,48 @@ def decode_access_token_payload(access_token: str) -> dict[str, object]:
         return {}
 
 
+def _decode_jwt_object(segment: object) -> dict[str, object] | None:
+    try:
+        raw = str(segment or "").strip().encode("ascii")
+        if not raw:
+            return None
+        raw += b"=" * ((4 - len(raw) % 4) % 4)
+        value = json.loads(base64.urlsafe_b64decode(raw).decode("utf-8"))
+        return value if isinstance(value, dict) else None
+    except Exception:
+        return None
+
+
+def access_token_structure_issue(access_token: object) -> str:
+    """Return a clear issue for a malformed JWT-shaped access token.
+
+    Opaque tokens (no dot) remain accepted for import sources that do not use
+    JWTs. Once a token looks like a JWT, a truncated, copied, or partially
+    replaced token must not be persisted as if it were a real credential.
+    """
+    raw = str(access_token or "").strip()
+    if not raw:
+        return "缺少 access_token"
+    if "." not in raw:
+        return ""
+    parts = raw.split(".")
+    if len(parts) != 3 or not all(parts):
+        return "access_token JWT 格式无效（应为 header.payload.signature 三段）"
+    header = _decode_jwt_object(parts[0])
+    claims = _decode_jwt_object(parts[1])
+    if header is None or claims is None:
+        return "access_token JWT 无法解析，可能复制时被截断或替换"
+    expires_at = claims.get("exp")
+    if expires_at is not None:
+        if isinstance(expires_at, bool):
+            return "access_token JWT 的 exp 声明无效"
+        try:
+            int(expires_at)
+        except (TypeError, ValueError):
+            return "access_token JWT 的 exp 声明无效"
+    return ""
+
+
 def _positive_timestamp(claims: dict[str, object], name: str) -> int | None:
     try:
         value = int(claims.get(name) or 0)

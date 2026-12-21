@@ -551,7 +551,7 @@
     >
       <ModalHeader
         title="自动刷新设置（gpt-auth-bridge）"
-        subtitle="通过桥的 session 协议登录刷新原账号 AT；凭据管理中的邮箱、密码、2FA 不会被修改。"
+        subtitle="通过桥的协议登录刷新原账号 AT（刷新模式见下）；凭据管理中的邮箱、密码、2FA 不会被修改。"
         :close-disabled="refreshSettingsSaving || refreshSchedulerRunning"
         compact
         @close="closeRefreshSettingsModal"
@@ -636,13 +636,22 @@
           </div>
 
           <SurfaceBox tone="muted" density="compact" wrap>
-            默认：每 10 分钟检查一次，AT 剩余 ≤ 24 小时（1440 分钟）或已过期的已入池凭据会自动调桥重登。
+            默认：每 10 分钟检查一次，AT 剩余 ≤ 24 小时（1440 分钟）、已过期或已失效的已入池凭据会自动调桥重登。
             session 模式获取 ChatGPT Web Session AT；all 模式获取 Codex OAuth 个人 RT/AT（当前只映射个人凭据）。
             单个账号登录最长约 15 分钟；失败账号冷却 30 分钟后才会再次自动尝试。
           </SurfaceBox>
         </div>
       </ModalBody>
       <ModalFooter :bordered="false">
+        <Button
+          v-if="refreshSchedulerLastResults.length"
+          size="xs"
+          variant="outline"
+          :disabled="refreshSettingsSaving || refreshSchedulerRunning"
+          @click="openLastSchedulerLogs"
+        >
+          查看上次刷新日志
+        </Button>
         <Button
           size="xs"
           variant="outline"
@@ -667,6 +676,66 @@
         >
           {{ refreshSettingsSaving ? '保存中...' : '保存设置' }}
         </Button>
+      </ModalFooter>
+    </ModalShell>
+
+    <ModalShell
+      :open="showRefreshLogsModal"
+      aria-label="刷新结果与日志"
+      :z-index="130"
+      max-width="clamp(36rem, 50vw, 60rem)"
+    >
+      <ModalHeader
+        title="AT 刷新结果与日志"
+        :subtitle="refreshLogSubtitle || '桥返回的逐条刷新日志'"
+        compact
+        @close="closeRefreshLogsModal"
+      />
+      <ModalBody>
+        <div v-if="!refreshLogResults.length" class="text-xs text-muted-foreground">没有可显示的刷新结果。</div>
+        <div v-else class="flex max-h-[62vh] flex-col gap-3 overflow-y-auto pr-1">
+          <SurfaceBox
+            v-for="item in refreshLogResults"
+            :key="`${item.id}:${item.email}`"
+            density="compact"
+            wrap
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-medium text-foreground">{{ item.email || item.id }}</span>
+              <StateBadge :tone="refreshResultTone(item.status)" size="xs">
+                {{ refreshResultLabel(item.status) }}
+              </StateBadge>
+              <span class="text-xs text-muted-foreground">{{ item.mode }} · {{ item.duration_ms ?? 0 }} ms</span>
+            </div>
+            <p
+              v-if="item.message"
+              class="mt-1 text-xs"
+              :class="item.status === 'failed' ? 'text-rose-600' : 'text-muted-foreground'"
+            >
+              {{ item.message }}
+            </p>
+            <div v-if="item.logs?.length" class="mt-2 rounded-md border border-border/60 bg-muted/30 p-2">
+              <div
+                v-for="(entry, index) in item.logs"
+                :key="index"
+                class="flex gap-2 font-mono text-[11px] leading-5"
+              >
+                <span class="shrink-0 text-muted-foreground">{{ formatLogTime(entry.time) }}</span>
+                <span
+                  class="shrink-0"
+                  :class="entry.level === 'error' ? 'text-rose-600' : (entry.level === 'warn' ? 'text-amber-600' : 'text-muted-foreground')"
+                >
+                  {{ entry.level }}
+                </span>
+                <span class="min-w-0 break-all text-foreground">{{ entry.msg }}</span>
+              </div>
+            </div>
+            <p v-else class="mt-2 text-xs text-muted-foreground">桥没有返回逐条日志。</p>
+          </SurfaceBox>
+        </div>
+      </ModalBody>
+      <ModalFooter :bordered="false">
+        <Button size="xs" variant="outline" @click="closeRefreshLogsModal">关闭</Button>
       </ModalFooter>
     </ModalShell>
 
@@ -1358,6 +1427,9 @@ async function handleExportAction(key: string) {
 const refreshingIds = ref<Set<string>>(new Set())
 const refreshBatchBusy = ref(false)
 const refreshBusy = computed(() => refreshBatchBusy.value || refreshingIds.value.size > 0)
+const showRefreshLogsModal = ref(false)
+const refreshLogResults = ref<CredentialRefreshItemResult[]>([])
+const refreshLogSubtitle = ref('')
 const refreshModeOptions = [
   { label: 'session（ChatGPT Web Session）', value: 'session' },
   { label: 'all（Codex OAuth 个人 RT/AT）', value: 'all' },
@@ -1386,12 +1458,41 @@ function announceRefreshItem(item: CredentialRefreshItemResult) {
   }
 }
 
+function refreshResultLabel(status: CredentialRefreshItemResult['status']) {
+  if (status === 'success') return '成功'
+  if (status === 'skipped') return '跳过'
+  return '失败'
+}
+
+function refreshResultTone(status: CredentialRefreshItemResult['status']) {
+  if (status === 'success') return 'success'
+  if (status === 'skipped') return 'warning'
+  return 'danger'
+}
+
+function formatLogTime(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+}
+
+function openRefreshLogs(results: CredentialRefreshItemResult[], subtitle: string) {
+  refreshLogResults.value = Array.isArray(results) ? [...results] : []
+  refreshLogSubtitle.value = subtitle
+  showRefreshLogsModal.value = true
+}
+
+function closeRefreshLogsModal() {
+  showRefreshLogsModal.value = false
+}
+
 async function refreshOne(item: CredentialRecord) {
   if (refreshBusy.value || refreshingIds.value.has(item.id)) return
   setRefreshing(item.id, true)
   try {
     const response = await credentialRefreshApi.refreshOne(item.id)
     announceRefreshItem(response.item)
+    openRefreshLogs([response.item], '单个账号手动刷新')
     await loadData(true)
   } catch (error) {
     toast.error(`刷新失败：${errorMessage(error)}`)
@@ -1439,7 +1540,7 @@ async function handleRefreshAction(key: string) {
   const scopeLabel = key === 'selected' ? '已勾选' : key === 'filtered' ? '当前筛选' : '全部'
   const confirmed = await confirmDialog.ask({
     title: `刷新${scopeLabel}凭据的 AT`,
-    message: `将通过 gpt-auth-bridge 对${scopeLabel}的 ${count} 条凭据执行 session 协议登录，并把新的 access_token 写回原账号管理（未入池时按设置自动创建）。单个账号可能需要数分钟，期间请保持桥和本服务运行。`,
+    message: `将通过 gpt-auth-bridge 按当前刷新设置（session / all）对${scopeLabel}的 ${count} 条凭据执行协议登录，并把新的 access_token 写回原账号管理（未入池时按设置自动创建）。单个账号可能需要数分钟，期间请保持桥和本服务运行。`,
     confirmText: `开始刷新 ${count} 条`,
     cancelText: '取消',
   })
@@ -1457,6 +1558,7 @@ async function handleRefreshAction(key: string) {
     else toast.success(summary)
     const firstFailure = result.results.find(item => item.status === 'failed')
     if (firstFailure) toast.error(`${firstFailure.email || firstFailure.id}：${firstFailure.message}`)
+    if (result.results.length) openRefreshLogs(result.results, `手动批量刷新 · ${scopeLabel}`)
     await loadData(true)
   } catch (error) {
     toast.error(`刷新失败：${errorMessage(error)}`)
@@ -1479,6 +1581,7 @@ const refreshForm = reactive({
   mode: 'session' as CredentialRefreshMode,
 })
 const refreshBridgeReady = computed(() => Boolean(refreshRuntime.value?.bridge?.ready))
+const refreshSchedulerLastResults = computed(() => refreshRuntime.value?.scheduler?.last_run?.results || [])
 const refreshLastRunText = computed(() => {
   const run = refreshRuntime.value?.scheduler?.last_run
   if (!run) return ''
@@ -1500,6 +1603,15 @@ const refreshLastRunText = computed(() => {
 function applyRefreshRuntime(status: CredentialRefreshRuntimeStatus) {
   refreshRuntime.value = status
   Object.assign(refreshForm, status.settings)
+}
+
+function openLastSchedulerLogs() {
+  if (!refreshSchedulerLastResults.value.length) {
+    toast.info('最近一次自动刷新没有可显示的逐条日志')
+    return
+  }
+  showRefreshSettingsModal.value = false
+  openRefreshLogs(refreshSchedulerLastResults.value, '自动刷新 · 最近一次运行')
 }
 
 async function loadRefreshRuntime(showError = true) {
@@ -1558,6 +1670,10 @@ async function runAutomaticRefreshNow() {
     if (firstFailure) toast.error(`${firstFailure.email || firstFailure.id}：${firstFailure.message}`)
     await loadRefreshRuntime(false)
     await loadData(true)
+    if (result.results.length) {
+      showRefreshSettingsModal.value = false
+      openRefreshLogs(result.results, '手动触发自动刷新扫描')
+    }
   } catch (error) {
     toast.error(`自动刷新失败：${errorMessage(error)}`)
   } finally {

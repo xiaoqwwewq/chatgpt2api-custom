@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
-from services.account_credentials import decode_access_token_payload
+from services.account_credentials import access_token_structure_issue, decode_access_token_payload
 from services.account_service import account_service
 from services.account_view import account_row
 from services.config import config
@@ -187,6 +187,15 @@ class CredentialService:
 
     def _build_account_index(self) -> dict[str, Any]:
         accounts = account_service.list_accounts()
+        # Same-email accounts can contain both a Web Session and a Codex OAuth
+        # account. Keep the Web Session account first so linking, projections,
+        # credential write-back and full-import email matching use it first.
+        accounts = sorted(
+            accounts,
+            key=lambda account: (
+                0 if _clean(account.get("source_type")).lower() in {"", "web"} else 1
+            ),
+        )
         by_email: dict[str, list[dict[str, Any]]] = {}
         by_hint: dict[str, dict[str, Any]] = {}
         for account in accounts:
@@ -817,6 +826,13 @@ class CredentialService:
             warnings.append(f"{entry['email']}: 完整版账号信息缺少 access_token，已跳过原账号导入")
             return "failed"
         payload.pop("accessToken", None)
+        token_issue = access_token_structure_issue(access_token)
+        if token_issue:
+            errors.append({
+                "line": entry["line"],
+                "message": f"原账号 access_token 无效: {token_issue}",
+            })
+            return "failed"
         payload["access_token"] = access_token
         if not _clean(payload.get("email")):
             payload["email"] = entry["email"]

@@ -42,9 +42,16 @@ SCHEDULER_INITIAL_DELAY_SECS = 30.0
 class AuthBridgeError(RuntimeError):
     """Expected bridge or refresh error safe to expose to an API caller."""
 
-    def __init__(self, message: str, *, status_code: int = 0) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 0,
+        logs: list[dict[str, Any]] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = int(status_code or 0)
+        self.logs = list(logs or [])
 
 
 def _clean(value: object) -> str:
@@ -287,11 +294,33 @@ class AuthBridgeService:
         return text[:500]
 
     @staticmethod
+    def _sanitize_logs(value: object, secrets: list[str]) -> list[dict[str, str]]:
+        if not isinstance(value, list):
+            return []
+        logs: list[dict[str, str]] = []
+        for item in value[-300:]:
+            if not isinstance(item, dict):
+                continue
+            logs.append({
+                "time": _clean(item.get("time"))[:64],
+                "level": _clean(item.get("level") or "info")[:16],
+                "msg": AuthBridgeService._sanitize_message(item.get("msg") or "", secrets),
+            })
+        return logs
+
+    @staticmethod
+    def _result_logs(result_item: dict[str, Any] | None) -> list[dict[str, Any]]:
+        raw = result_item.get("logs") if isinstance(result_item, dict) else None
+        if not isinstance(raw, list):
+            return []
+        return [item for item in raw if isinstance(item, dict)]
+
+    @staticmethod
     def _extract_access_token(
         data: dict[str, Any],
         record: dict[str, Any],
         mode: str,
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         credential_id = _clean(record.get("id"))
         email_key = _clean(record.get("email")).lower()
         results = data.get("results")
@@ -303,12 +332,19 @@ class AuthBridgeService:
                     break
             if result_item is None and len(results) == 1 and isinstance(results[0], dict):
                 result_item = results[0]
+        result_logs = AuthBridgeService._result_logs(result_item)
         if isinstance(result_item, dict) and result_item.get("ok") is False:
             message = _clean(result_item.get("error") or result_item.get("message"))
             failure = result_item.get("validationFailure")
             if isinstance(failure, dict) and _clean(failure.get("code")):
-                message = f"{message} [{_clean(failure.get('code'))}]" if message else _clean(failure.get("code"))
-            raise AuthBridgeError(message[:500] or "协议登录失败")
+                parts = [_clean(failure.get("code"))]
+                for key in ("stage", "reason"):
+                    detail = _clean(failure.get(key))
+                    if detail:
+                        parts.append(detail)
+                tag = " / ".join(parts)
+                message = f"{message} [{tag}]" if message else tag
+            raise AuthBridgeError(message[:500] or "协议登录失败", logs=result_logs)
 
         browser_state = data.get("browserState")
         accounts = browser_state.get("accounts") if isinstance(browser_state, dict) else []
@@ -331,7 +367,10 @@ class AuthBridgeService:
                     target = account
                     break
         if target is None:
-            raise AuthBridgeError(_error_text_from_payload(data)[:500] or "gpt-auth-bridge 未返回账号结果")
+            raise AuthBridgeError(
+                _error_text_from_payload(data)[:500] or "gpt-auth-bridge 未返回账号结果",
+                logs=result_logs,
+            )
 
         if mode == "all":
             token = _clean(
@@ -339,12 +378,13 @@ class AuthBridgeService:
                 or target.get("openaiAccessToken")
             )
             if not token:
-                raise AuthBridgeError("协议登录完成但未返回 openai_access_token")
+                raise AuthBridgeError("协议登录完成但未返回 openai_access_token", logs=result_logs)
             return {
                 "access_token": token,
                 "refresh_token": _clean(target.get("openai_rt") or target.get("openaiRt")),
                 "id_token": _clean(target.get("openai_id_token") or target.get("openaiIdToken")),
                 "account_id": _clean(target.get("openai_account_id") or target.get("openaiAccountId")),
+                "logs": result_logs,
             }
 
         token = _clean(
@@ -361,10 +401,16 @@ class AuthBridgeService:
                 if isinstance(parsed, dict):
                     token = _clean(parsed.get("accessToken") or parsed.get("access_token"))
         if not token:
-            raise AuthBridgeError("协议登录完成但未返回 session_access_token")
-        return {"access_token": token, "refresh_token": "", "id_token": "", "account_id": ""}
+            raise AuthBridgeError("协议登录完成但未返回 session_access_token", logs=result_logs)
+        return {
+            "access_token": token,
+            "refresh_token": "",
+            "id_token": "",
+            "account_id": "",
+            "logs": result_logs,
+        }
 
-    def _call_bridge_login(self, record: dict[str, Any], mode: str) -> dict[str, str]:
+    def _call_bridge_login(self, record: dict[str, Any], mode: str) -> dict[str, Any]:
         credential_id = _clean(record.get("id"))
         email = _clean(record.get("email"))
         password = str(record.get("password") or "")
@@ -398,7 +444,7 @@ class AuthBridgeService:
     def _apply_refreshed_token(
         self,
         record: dict[str, Any],
-        token_info: dict[str, str],
+        token_info: dict[str, Any],
         *,
         mode: str,
         auto_create: bool,
@@ -474,6 +520,7 @@ class AuthBridgeService:
             "at_expires_at": None,
             "at_expires_at_iso": None,
             "at_expires_in_seconds": None,
+            "logs": [],
         }
         if record is None:
             result["message"] = "凭据不存在"
@@ -488,9 +535,16 @@ class AuthBridgeService:
             _clean(record.get("twofa")),
         ]
         failed = True
+        logs: list[dict[str, Any]] = []
         try:
             token_info = self._call_bridge_login(record, mode)
-            secrets.append(token_info.get("access_token", ""))
+            if isinstance(token_info.get("logs"), list):
+                logs = token_info["logs"]
+            secrets.extend([
+                _clean(token_info.get("access_token")),
+                _clean(token_info.get("refresh_token")),
+                _clean(token_info.get("id_token")),
+            ])
             action, account_id = self._apply_refreshed_token(
                 record,
                 token_info,
@@ -513,12 +567,15 @@ class AuthBridgeService:
             result["at_expires_in_seconds"] = projection.get("at_expires_in_seconds")
             result["account_id"] = result["account_id"] or _clean(projection.get("account_id"))
         except AuthBridgeError as exc:
+            if isinstance(exc.logs, list):
+                logs = exc.logs
             result["status"] = "failed"
             result["message"] = self._sanitize_message(exc, secrets)
         except Exception as exc:  # pragma: no cover - defensive boundary
             result["status"] = "failed"
             result["message"] = self._sanitize_message(f"刷新异常: {exc}", secrets)
         finally:
+            result["logs"] = self._sanitize_logs(logs, secrets)
             self._set_failure_cooldown(credential_id, failed)
             self._release_inflight(credential_id)
             result["duration_ms"] = int((time.monotonic() - started) * 1000)
@@ -620,9 +677,16 @@ class AuthBridgeService:
     def _record_last_run(self, summary: dict[str, Any]) -> None:
         compact = dict(summary)
         results = compact.get("results")
-        if isinstance(results, list) and len(results) > 100:
-            compact["results"] = results[:100]
-            compact["results_truncated"] = len(results) - 100
+        if isinstance(results, list):
+            if len(results) > 100:
+                compact["results_truncated"] = len(results) - 100
+            stored_results = []
+            for item in results[:100]:
+                if isinstance(item, dict) and isinstance(item.get("logs"), list):
+                    stored_results.append({**item, "logs": item["logs"][-100:]})
+                else:
+                    stored_results.append(item)
+            compact["results"] = stored_results
         compact["recorded_at"] = _utc_now_iso()
         with self._state_lock:
             self._last_run = compact
@@ -680,12 +744,14 @@ class AuthBridgeService:
         for item in credential_service.list_all_projections():
             if item.get("pool_status") != "in_pool":
                 continue
+            account_projection = item.get("account") or {}
+            access_status = _clean(account_projection.get("access_token_status"))
             remaining = item.get("at_expires_in_seconds")
-            if remaining is None:
+            due_by_expiry = remaining is not None and int(remaining) <= threshold_seconds
+            due_by_invalid = access_status == "invalid"
+            if not due_by_expiry and not due_by_invalid:
                 continue
-            remaining = int(remaining)
-            if remaining > threshold_seconds:
-                continue
+            remaining_sort_key = int(remaining) if remaining is not None else -1
             credential_id = _clean(item.get("id"))
             if not credential_id:
                 continue
@@ -694,7 +760,7 @@ class AuthBridgeService:
             if credential_id in cooldown:
                 skipped_cooldown += 1
                 continue
-            due.append((remaining, credential_id))
+            due.append((remaining_sort_key, credential_id))
         due.sort(key=lambda pair: pair[0])
         ids = [credential_id for _remaining, credential_id in due]
         if not ids:
@@ -702,7 +768,7 @@ class AuthBridgeService:
                 "ok": True,
                 "trigger": "scheduler",
                 "status": "no_due",
-                "message": "没有 AT 即将到期或已过期的已入池凭据",
+                "message": "没有 AT 即将到期、已过期或已失效的已入池凭据",
                 "requested": 0,
                 "success": 0,
                 "failed": 0,

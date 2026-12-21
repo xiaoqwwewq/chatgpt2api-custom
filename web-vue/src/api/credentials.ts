@@ -272,6 +272,12 @@ export const credentialsApi = {
 
 export type CredentialRefreshMode = 'session' | 'all'
 
+export interface CredentialRefreshLogEntry {
+  time: string
+  level: string
+  msg: string
+}
+
 export interface CredentialRefreshItemResult {
   id: string
   email: string
@@ -284,6 +290,7 @@ export interface CredentialRefreshItemResult {
   at_expires_at_iso: string | null
   at_expires_in_seconds: number | null
   duration_ms?: number
+  logs?: CredentialRefreshLogEntry[]
 }
 
 export interface CredentialRefreshSummary {

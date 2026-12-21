@@ -133,6 +133,39 @@ function normalizeAccountImportPayload(value: unknown): AccountImportPayload | n
   }
 }
 
+function decodeJwtJsonSegment(segment: string): Record<string, unknown> | null {
+  try {
+    const base64 = segment.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64.padEnd(base64.length + (4 - (base64.length % 4)) % 4, '=')
+    const binary = atob(padded)
+    const bytes = Uint8Array.from(binary, char => char.charCodeAt(0))
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null
+  } catch {
+    return null
+  }
+}
+
+export function sessionAccessTokenIssue(token: unknown): string {
+  const raw = String(token || '').trim()
+  if (!raw) return 'Session JSON 缺少 accessToken'
+  const parts = raw.split('.')
+  if (parts.length !== 3 || parts.some(part => !part)) {
+    return 'Session JSON 的 accessToken 不是完整 JWT'
+  }
+  const header = decodeJwtJsonSegment(parts[0])
+  const payload = decodeJwtJsonSegment(parts[1])
+  if (!header || !payload) {
+    return 'Session JSON 的 accessToken 无法解析，可能复制时被截断或替换'
+  }
+  if (payload.exp !== undefined && !Number.isFinite(Number(payload.exp))) {
+    return 'Session JSON 的 accessToken 有效期声明无效'
+  }
+  return ''
+}
+
 export function parseSessionJsonPayload(rawText: string) {
   const text = rawText.trim()
   if (!text) throw new Error('请先粘贴 Session JSON')
@@ -142,6 +175,8 @@ export function parseSessionJsonPayload(rawText: string) {
   }
   const payload = normalizeAccountImportPayload(parsed)
   if (!payload) throw new Error('Session JSON 中没有找到 accessToken')
+  const tokenIssue = sessionAccessTokenIssue(payload.access_token)
+  if (tokenIssue) throw new Error(tokenIssue)
   return payload
 }
 
