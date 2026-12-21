@@ -319,6 +319,7 @@ npm run dev
 | :------------------------------------------------- | :----------------------------------- |
 | [文档索引](./docs/README.md)                       | 当前架构与维护文档入口               |
 | [部署与运维](./docs/deployment.md)                 | Docker、PostgreSQL、升级、备份与排障 |
+| [定制版需求与改动说明](./docs/customization-v3.2.11-cred.md) | 凭据管理、协议刷新、桌面打包的定制背景与改动记录 |
 | [存储架构](./docs/storage-architecture.md)         | Application Database 与文件存储边界  |
 | [控制台架构](./docs/control-panel-architecture.md) | 前后端职责、业务投影与交互状态       |
 | [图片失败处理](./docs/image-failure-handling.md)   | 图片失败分类、重试与账号处置         |
