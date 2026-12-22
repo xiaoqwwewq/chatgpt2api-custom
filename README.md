@@ -115,7 +115,7 @@ DATABASE_URL=postgresql://user:password@host:5432/database
 - 显示 AT / RT 到期时间及剩余时间，支持已过期、1/6/12 小时、1/2/3/7 天和自定义时长筛选。
 - 导入：`11.txt` / `12.txt`（`邮箱----密码----2FA`，忽略空行）与完整版 `.jsonl`；重复项可逐项选择跳过或更新，完整版导入会同时把 `account` 写入原账号管理，缺失分组/代理自动降级并提示。
 - 导入 Session JSON 时，如果顶层没有邮箱/套餐，会自动从 `user.email`、Access Token 的 JWT profile 与 plan 声明补齐。
-- 导出：凭据版 TXT（`邮箱----密码----2FA`）与完整版 `.jsonl`（凭据 + 原账号完整信息），范围支持当前筛选、已勾选和全部记录。
+- 导出：凭据版 TXT（`邮箱----密码----2FA`）与完整版 `.jsonl`（凭据 + 原账号完整信息，每行一个 JSON 对象），范围支持当前筛选、已勾选和全部记录。
 - 删除：仅删除凭据记录、仅删除原账号管理账号（凭据保留，状态变为未入池）、两边都删除。
 - 原账号管理刷新 AT 不会修改或删除凭据记录。
 
@@ -185,7 +185,7 @@ cd web-vue && npm ci && npm run build && cd ..
 uv run pyinstaller ChatGPT2API.spec
 ```
 
-安装包用 Inno Setup 6 编译 `installer/ChatGPT2API.iss`。
+安装包用 Inno Setup 6 编译 `installer/ChatGPT2API.iss`。桌面窗口已启用 WebView2 下载，导出会弹出系统“另存为”对话框；通过浏览器打开控制台时，导出文件保存在浏览器下载目录。
 
 ## 核心能力
 

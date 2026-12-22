@@ -234,6 +234,10 @@ def main() -> int:
     try:
         import webview
 
+        # pywebview 的 Edge WebView2 默认取消下载；导出按钮通过浏览器
+        # Blob 下载落盘，开启后每次导出会弹出系统“另存为”对话框。
+        webview.settings["ALLOW_DOWNLOADS"] = True
+
         webview.create_window(
             f"{APP_NAME}  ·  {url}",
             url,

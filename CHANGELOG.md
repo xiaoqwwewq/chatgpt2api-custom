@@ -15,6 +15,7 @@
 + [修复] 账号导入校验 access_token 的 JWT 结构，拒绝被截断、复制损坏或部分替换的 token；Session JSON 的 user.id / account.id 作为 user_id / account_id 兜底，账号列表优先显示 user_id。
 + [修复] 凭据管理刷新 AT 的逐条结果保留并展示 gpt-auth-bridge 返回的日志（最大 300 条）与失败阶段/原因；自动刷新同时处理 AT 已失效的已入池凭据。
 + [优化] 同一邮箱存在 Web Session 与 Codex OAuth 多个原账号时，凭据关联、投影、导出、刷新写回和完整版导入按邮箱匹配优先选择 Web Session 账号。
++ [修复] Windows 桌面窗口启用 WebView2 下载；账户管理与凭据管理的导出按钮会弹出系统“另存为”对话框，不再被内置窗口静默取消。
 
 ## 3.2.11 - 2026-11-30
 
