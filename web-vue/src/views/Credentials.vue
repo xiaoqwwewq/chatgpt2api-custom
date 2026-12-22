@@ -1,6 +1,12 @@
 <template>
-  <div class="credentials-page relative">
-    <PagePanel class="flex flex-col gap-5">
+  <div
+    class="credentials-page relative"
+    :class="{ 'lg:flex lg:min-h-0 lg:flex-1 lg:flex-col': isWorkspaceLayout }"
+  >
+    <PagePanel
+      class="flex flex-col gap-5"
+      :class="{ 'min-h-0 flex-1': isWorkspaceLayout }"
+    >
       <div class="flex flex-col gap-3">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <FilterToolbar class="min-w-0 flex-1" :bordered="false" gap="tight">
@@ -103,6 +109,8 @@
       </div>
 
       <TableShell
+        :scroll-mode="isWorkspaceLayout ? 'contained' : 'page'"
+        :scroll-class="isWorkspaceLayout ? 'max-h-[min(36rem,60dvh)] lg:max-h-none' : ''"
         sticky-header
         unframed
         :loading="loading && records.length === 0"
@@ -783,6 +791,7 @@ import StateBadge from '@/components/ai/StateBadge.vue'
 import SurfaceBox from '@/components/ai/SurfaceBox.vue'
 import { actionMenuGroups } from '@/components/ai/menuItems'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useListLayoutPreference } from '@/composables/useListLayoutPreference'
 import { usePageRuntime } from '@/composables/usePageRuntime'
 import { useToast } from '@/composables/useToast'
 import { writeClipboardText } from '@/lib/clipboard'
@@ -799,6 +808,7 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100]
 const toast = useToast()
 const confirmDialog = useConfirmDialog()
 const pageRuntime = usePageRuntime('credentials')
+const { isWorkspaceLayout } = useListLayoutPreference()
 
 const loading = ref(false)
 const keyword = ref('')
